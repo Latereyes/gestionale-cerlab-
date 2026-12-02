@@ -12136,12 +12136,17 @@ def verifica_e_annuncia_aggiornamento():
         
         # 1. Post sulla Tagbox a nome ADMIN
         shouts = load_tagbox()
+        # Guida in PDF della versione (campo 'guida' del changelog), se c'e'
+        guida = next((e.get("guida") for e in CHANGELOG_DATA if str(e.get("version")) == str(APP_VERSION)
+                      and isinstance(e.get("guida"), dict) and e["guida"].get("url")), None)
+        link_guida = (f" · <a href='{guida['url']}' target='_blank' style='color: #b42318; text-decoration: underline; "
+                      f"font-weight: 600;'>📄 {guida.get('titolo') or 'Guida (PDF)'}</a>") if guida else ""
         nuovo_annuncio = {
             "id": uuid.uuid4().hex[:6],
             "user": "ADMIN",
             "user_id": "system_admin",
             # --- MODIFICA: Inserito il link HTML al changelog all'interno del testo ---
-            "text": f"🚀 Rilasciata Versione {APP_VERSION}! <a href='/changelog' style='color: #0d6efd; text-decoration: underline; font-weight: 600;'>Clicca qui per scoprire le novità</a>",
+            "text": f"🚀 Rilasciata Versione {APP_VERSION}! <a href='/changelog' style='color: #0d6efd; text-decoration: underline; font-weight: 600;'>Clicca qui per scoprire le novità</a>{link_guida}",
             "timestamp": datetime.datetime.now().strftime("%H:%M"),
             "pinned": True
         }
@@ -12153,7 +12158,7 @@ def verifica_e_annuncia_aggiornamento():
         for u in all_users:
             add_notification(
                 user_id=u["username"], 
-                text=f"ADMIN: È disponibile la nuova v{APP_VERSION}.", 
+                text=f"ADMIN: È disponibile la nuova v{APP_VERSION}." + (" Nelle novità trovi la guida in PDF." if guida else ""), 
                 link="/changelog", tipo="versione"
             )
         

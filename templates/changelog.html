@@ -1,6 +1,10 @@
 {% extends "base.html" %}
 {% block body %}
 <style>
+    .guida-link { display: inline-flex; align-items: center; gap: 8px; margin: 4px 0 6px; padding: 9px 16px;
+                  border-radius: 8px; background: #fdecec; color: #b42318; border: 1px solid #f5c2c0;
+                  font-weight: 600; text-decoration: none; }
+    .guida-link:hover { background: #fbdcdc; }
     .changelog-container {
         max-width: 800px;
         margin: 40px auto;
@@ -67,6 +71,11 @@
             <li>{{ change | safe }}</li>{# testo nostro (data/changelog.json), col grassetto <b> #}
             {% endfor %}
         </ul>
+        {% if update.guida and update.guida.url %}
+        <a class="guida-link" href="{{ update.guida.url }}" target="_blank" rel="noopener">
+            <i class="fas fa-file-pdf"></i> {{ update.guida.titolo or 'Guida (PDF)' }}
+        </a>
+        {% endif %}
     </div>
     {% endfor %}
 
