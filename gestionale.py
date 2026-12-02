@@ -12161,6 +12161,14 @@ def verifica_e_annuncia_aggiornamento():
                 text=f"ADMIN: È disponibile la nuova v{APP_VERSION}." + (" Nelle novità trovi la guida in PDF." if guida else ""), 
                 link="/changelog", tipo="versione"
             )
+            if guida:
+                # Seconda notifica, solo per le versioni con una guida: apre direttamente il PDF
+                add_notification(
+                    user_id=u["username"],
+                    text=f"📄 {guida.get('titolo') or 'Guida (PDF)'}: apri qui la guida illustrata alla novità "
+                         f"di questa versione.",
+                    link=guida["url"], tipo="info"
+                )
         
         # 3. Salva l'avvenuto annuncio
         ANNOUNCED_FILE.write_text(APP_VERSION)
