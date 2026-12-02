@@ -214,8 +214,8 @@ def ricalcola_articolo(con, articolo_id):
     con_listino = [r for r in rs if r['listino'] is not None and r['listino'] > 1.01]
     ult = con_listino[-1] if con_listino else None
     
-    vend = [r for r in rs if r['venduto'] == 1 and r['prezzo_vendita'] > 0]
-    aff = [r for r in vend if r['costo'] > 1.01]
+    vend = [r for r in rs if r['venduto'] == 1 and (r['prezzo_vendita'] or 0) > 0]
+    aff = [r for r in vend if (r['costo'] or 0) > 1.01]
     
     # Dati listino
     listino_ultimo = ult['listino'] if ult else None
