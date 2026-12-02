@@ -247,6 +247,26 @@ consegna("PREV-7", [0])
 verifica(stato()[0] == g0, f"giacenza invariata ({stato()[0]} = {g0})")
 verifica(g.load_quote("PREV-7")["righe"][0].get("magazzino_scaricato") == "2", "campo scaricato ricostruito")
 
+print("10. Tolleranza modificabile da CEO e amministratori")
+verifica(g.tolleranza_pct() == 15, "predefinita 15%")
+html = c.get("/magazzino").get_data(as_text=True)
+verifica('id="tollFab"' in html and "15%" in html, "tasto tolleranza visibile all'amministratore")
+r = c.post("/magazzino/tolleranza", json={"tolleranza_pct": "120"})
+verifica(r.status_code == 400 and g.tolleranza_pct() == 15, "valore fuori intervallo rifiutato")
+r = c.post("/magazzino/tolleranza", json={"tolleranza_pct": "30"}).get_json()
+verifica(r["success"] and g.tolleranza_pct() == 30, "salvata al 30%")
+a = [x for x in g._articoli_magazzino_con_disponibilita() if x["id"] == AID][0]
+verifica(abs(a["prenotabile"] - (max(a["giacenza"], 0) * 1.3 - a["prenotato"])) < 1e-6, "prenotabili ricalcolati col 30%")
+verifica("fino al 30% oltre" in c.get("/magazzino").get_data(as_text=True), "legenda aggiornata")
+with c.session_transaction() as s:
+    s["user_role"] = "venditore"
+verifica('id="tollFab"' not in c.get("/magazzino").get_data(as_text=True), "il venditore non vede il tasto")
+r = c.post("/magazzino/tolleranza", json={"tolleranza_pct": "50"})
+verifica(r.status_code == 403 and g.tolleranza_pct() == 30, "il venditore non può cambiarla")
+with c.session_transaction() as s:
+    s["user_role"] = "ceo"
+verifica(c.post("/magazzino/tolleranza", json={"tolleranza_pct": 0}).get_json()["success"] and g.tolleranza_pct() == 0, "il CEO la porta a 0%")
+
 print()
 print("Tutti i controlli superati." if not ERRORI else f"{len(ERRORI)} controlli NON superati.")
 sys.exit(1 if ERRORI else 0)

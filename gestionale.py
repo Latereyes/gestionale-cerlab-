@@ -4829,10 +4829,44 @@ def _ordini_con_magazzino(p):
     return ordini
 
 
-# Tolleranza: si puo' prenotare fino al 15% oltre la giacenza reale, perche' non tutti i
+# Tolleranza: si puo' prenotare oltre la giacenza reale (predefinito 15%), perche' non tutti i
 # preventivi vengono firmati. Oltre il 100% l'articolo si segnala in rosso.
+# CEO e amministratori la cambiano dalla pagina Magazzino; il valore sta in config_magazzino.json.
 TOLLERANZA_PRENOTAZIONE = 0.15
-app.jinja_env.globals["TOLLERANZA_PRENOTAZIONE"] = TOLLERANZA_PRENOTAZIONE
+TOLLERANZA_MAX_PCT = 100
+MAGAZZINO_CONFIG_FILE = DATA_DIR / "config_magazzino.json"
+
+
+def tolleranza_prenotazione():
+    """Tolleranza attuale come frazione (0.15 = 15%)."""
+    try:
+        with open(MAGAZZINO_CONFIG_FILE, "r", encoding="utf-8") as f:
+            pct = float(json.load(f).get("tolleranza_pct"))
+        if 0 <= pct <= TOLLERANZA_MAX_PCT:
+            return pct / 100
+    except Exception:
+        pass
+    return TOLLERANZA_PRENOTAZIONE
+
+
+def tolleranza_pct():
+    return int(round(tolleranza_prenotazione() * 100))
+
+
+def salva_tolleranza_prenotazione(pct, chi=""):
+    cfg = {}
+    try:
+        with open(MAGAZZINO_CONFIG_FILE, "r", encoding="utf-8") as f:
+            cfg = json.load(f) or {}
+    except Exception:
+        pass
+    cfg.update({"tolleranza_pct": int(pct), "modificata_da": chi,
+                "modificata_il": datetime.datetime.now().isoformat(timespec="seconds")})
+    with open(MAGAZZINO_CONFIG_FILE, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+
+
+app.jinja_env.globals["tolleranza_pct"] = tolleranza_pct
 
 
 def _giorni_da(data_iso):
@@ -4879,6 +4913,7 @@ def calcola_prenotazioni_magazzino():
 
 def _articoli_magazzino_con_disponibilita():
     prenotazioni = calcola_prenotazioni_magazzino()
+    toll = tolleranza_prenotazione()
     db = _DBSession()
     try:
         articoli = db.query(_ArticoloMagazzino).filter(_ArticoloMagazzino.attivo != False) \
@@ -4892,7 +4927,7 @@ def _articoli_magazzino_con_disponibilita():
         a["prenotazioni"] = pren["preventivi"]
         a["disponibile"] = a["giacenza"] - pren["qt"]
         # Quanto si puo' ancora prenotare con la tolleranza (puo' superare i disponibili)
-        a["prenotabile"] = round(max(a["giacenza"], 0.0) * (1 + TOLLERANZA_PRENOTAZIONE) - pren["qt"], 3)
+        a["prenotabile"] = round(max(a["giacenza"], 0.0) * (1 + toll) - pren["qt"], 3)
         a["sovraprenotato"] = pren["qt"] > a["giacenza"] + 1e-9
         a["valore"] = a["giacenza"] * a["costo"]
     return lista
@@ -5073,6 +5108,7 @@ def avvisi_disponibilita(prima, dopo):
     if not aumentati:
         return []
     prenotazioni = calcola_prenotazioni_magazzino()   # ancora con le righe di prima di questo preventivo
+    toll = tolleranza_prenotazione()
     avvisi = []
     db = _DBSession()
     try:
@@ -5082,17 +5118,17 @@ def avvisi_disponibilita(prima, dopo):
                 continue
             giacenza = art.giacenza or 0.0
             totale = prenotazioni.get(aid, {}).get("qt", 0.0) - prima.get(aid, 0.0) + dopo[aid]
-            limite = max(giacenza, 0.0) * (1 + TOLLERANZA_PRENOTAZIONE)
+            limite = max(giacenza, 0.0) * (1 + toll)
             um = art.unita or ''
             if totale > limite + 1e-9:
                 avvisi.append(f"Magazzino: «{art.descrizione}» è prenotato oltre la tolleranza del "
-                              f"{int(TOLLERANZA_PRENOTAZIONE * 100)}%: prenotati {_fmt_qt(totale)} {um} su una giacenza di "
+                              f"{int(round(toll * 100))}%: prenotati {_fmt_qt(totale)} {um} su una giacenza di "
                               f"{_fmt_qt(giacenza)}. Controlla i preventivi vecchi nella pagina Magazzino, fai un ordine "
                               f"o riduci la quantità.")
             elif totale > giacenza + 1e-9:
                 avvisi.append(f"Magazzino: «{art.descrizione}» è prenotato oltre la giacenza ({_fmt_qt(totale)} {um} "
                               f"su {_fmt_qt(giacenza)}), ancora entro la tolleranza del "
-                              f"{int(TOLLERANZA_PRENOTAZIONE * 100)}%.")
+                              f"{int(round(toll * 100))}%.")
     finally:
         db.close()
     return avvisi
@@ -5167,7 +5203,26 @@ def dashboard_magazzino():
         articoli=articoli,
         prenotazioni=prenotazioni,
         unita=UNITA_MAGAZZINO,
-        puo_modificare=True)
+        puo_modificare=True,
+        puo_tolleranza=session.get("user_role") in ("amministratore", "ceo"))
+
+
+@app.route("/magazzino/tolleranza", methods=["POST"])
+@login_required
+def magazzino_tolleranza():
+    """CEO e amministratori cambiano la tolleranza di prenotazione oltre la giacenza."""
+    if session.get("user_role") not in ("amministratore", "ceo"):
+        return jsonify({"success": False, "error": "Solo CEO e amministratori possono cambiare la tolleranza."}), 403
+    dati = request.get_json(silent=True) or request.form
+    try:
+        pct = float(str(dati.get("tolleranza_pct", "")).replace(",", "."))
+    except ValueError:
+        pct = -1
+    if not (0 <= pct <= TOLLERANZA_MAX_PCT) or pct != int(pct):
+        return jsonify({"success": False,
+                        "error": f"Inserisci un numero intero fra 0 e {TOLLERANZA_MAX_PCT}."}), 400
+    salva_tolleranza_prenotazione(int(pct), session.get("user_name") or session.get("user_id", ""))
+    return jsonify({"success": True, "tolleranza_pct": int(pct)})
 
 
 @app.route("/api/magazzino/articoli")

@@ -60,7 +60,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const hint = document.getElementById('magazzinoHint');
     const form = document.getElementById('grid-form');
     let articoli = [];
-    const TOLL = {{ (TOLLERANZA_PRENOTAZIONE * 100) | round | int }};
+    const TOLL = {{ tolleranza_pct() }};
 
     const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const num = (n) => Number(n || 0).toLocaleString('it-IT', { maximumFractionDigits: 3 });
