@@ -115,6 +115,14 @@
     #mag-table tr.row-oltre { background: hsl(0, 86%, 97%); border-color: hsl(0, 70%, 82%); }
     #mag-table tr.row-oltre > td { background: transparent; box-shadow: none; }
 
+    /* --- Magazzino: schede Articoli / Prenotazioni affiancate --- */
+    .mag-tabs { width: 100%; flex-wrap: nowrap; }
+    .mag-tab { flex: 1 1 0; justify-content: center; gap: 5px; padding: 9px 6px; font-size: 13.5px; min-width: 0; white-space: nowrap; }
+    .mag-tab > .fa-warehouse, .mag-tab > .fa-bookmark { display: none; }
+    .mag-tab[data-tab="prenotazioni"] { flex-grow: 1.7; }
+    .mag-tab .tab-count { padding: 1px 6px; }
+    .pren-intro { padding: 12px 4px 4px; }
+
     /* --- Magazzino, scheda Prenotazioni: una scheda per prenotazione --- */
     #pren-table thead { display: none; }
     #pren-table { display: block; width: 100%; min-width: 0; }
