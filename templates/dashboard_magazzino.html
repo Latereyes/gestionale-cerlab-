@@ -4,6 +4,10 @@
 <h1><i class="fas fa-warehouse"></i> Magazzino</h1>
 {% endblock %}
 
+{% macro eta(giorni) %}{% if giorni is none %}<span class="muted">—</span>{% else %}<span class="chip {{ 'danger' if giorni > 60 else ('warning' if giorni > 30 else 'neutral') }}" title="Prenotato da {{ giorni }} giorni">{{ 'oggi' if giorni == 0 else (giorni ~ ' gg') }}</span>{% endif %}{% endmacro %}
+{% macro data_it(d) %}{{ d[8:10] ~ '/' ~ d[5:7] ~ '/' ~ d[0:4] if d and d|length >= 10 else (d or '—') }}{% endmacro %}
+{% set n_oltre = articoli | selectattr('sovraprenotato') | list | length %}
+{% set avviso_oltre = "In prenotazione ci sono più pezzi di quelli in giacenza: verifica i preventivi vecchi, fai un nuovo ordine oppure annullane qualcuno." %}
 {% macro qt(n) %}{{ ('%.3f' % n).rstrip('0').rstrip('.').replace('.', ',') if n % 1 else '%d' % n }}{% endmacro %}
 
 {% block body %}
@@ -28,14 +32,14 @@
                 <div class="kpi-sub">giacenza × costo</div>
             </div>
         </div>
-        <div class="kpi-tile">
+        <a class="kpi-tile kpi-link" href="#prenotazioni" data-tab="prenotazioni" title="Apri la scheda Prenotazioni">
             <div class="kpi-icon warning"><i class="fas fa-bookmark"></i></div>
             <div>
                 <div class="kpi-label">Prenotati</div>
                 <div class="kpi-value">{{ articoli | selectattr('prenotato') | list | length }}</div>
-                <div class="kpi-sub">articoli impegnati su preventivi</div>
+                <div class="kpi-sub">{% if n_oltre %}<span class="testo-oltre"><i class="fas fa-exclamation-triangle"></i> {{ n_oltre }} oltre la giacenza</span>{% else %}articoli impegnati su preventivi{% endif %}</div>
             </div>
-        </div>
+        </a>
         <div class="kpi-tile">
             <div class="kpi-icon danger"><i class="fas fa-exclamation-triangle"></i></div>
             <div>
@@ -48,8 +52,11 @@
 
     <div class="card">
         <div class="card-header">
-            <h3><i class="fas fa-warehouse"></i> Articoli in magazzino</h3>
-            <div class="client-meta">
+            <div class="mag-tabs" role="tablist">
+                <button type="button" class="mag-tab active" data-tab="articoli" role="tab"><i class="fas fa-warehouse"></i> Articoli</button>
+                <button type="button" class="mag-tab" data-tab="prenotazioni" role="tab"><i class="fas fa-bookmark"></i> Prenotazioni <span class="tab-count">{{ prenotazioni | length }}</span>{% if n_oltre %} <i class="fas fa-exclamation-triangle testo-oltre"></i>{% endif %}</button>
+            </div>
+            <div class="client-meta" data-solo-tab="articoli">
                 <input type="search" id="mag-search" class="mag-search" placeholder="Cerca per descrizione o codice...">
                 {% if puo_modificare %}
                 <button type="button" class="btn primary" id="btn-nuovo-articolo"><i class="fas fa-plus"></i> Nuovo articolo</button>
@@ -57,6 +64,7 @@
             </div>
         </div>
 
+        <div class="tab-pane" data-pane="articoli">
         {% if articoli %}
         <div class="table-wrap">
             <table class="styled-table" id="mag-table">
@@ -76,10 +84,11 @@
                 </thead>
                 <tbody>
                     {% for a in articoli %}
-                    <tr class="main-row" data-search="{{ (a.descrizione ~ ' ' ~ a.codice) | lower }}">
+                    <tr class="main-row{{ ' row-oltre' if a.sovraprenotato }}" data-search="{{ (a.descrizione ~ ' ' ~ a.codice) | lower }}">
                         <td class="nowrap" data-label="Codice">{{ a.codice or '—' }}</td>
                         <td data-label="Descrizione">
-                            <div class="cell-main">{{ a.descrizione }}</div>
+                            <div class="cell-main">{% if a.sovraprenotato %}<span class="icona-oltre" title="{{ avviso_oltre }}" tabindex="0"><i class="fas fa-exclamation-triangle"></i></span> {% endif %}{{ a.descrizione }}</div>
+                            {% if a.sovraprenotato %}<div class="cell-sub testo-oltre">Prenotato il {{ ((a.prenotato / a.giacenza * 100) | round | int) if a.giacenza > 0 else '—' }}% della giacenza</div>{% endif %}
                             {% if a.note %}<div class="cell-sub" title="{{ a.note }}"><i class="fas fa-sticky-note"></i>{{ a.note | truncate(60) }}</div>{% endif %}
                         </td>
                         <td data-label="UM">{{ a.unita }}</td>
@@ -118,6 +127,7 @@
                                 <a href="{{ url_for('editor_preventivo', quote_id=pr.numero) }}" class="pren-item">
                                     <strong>{{ pr.numero }}</strong> · {{ pr.cliente }} · <span class="muted">{{ pr.stato }}</span>
                                     <span class="chip warning"><strong>{{ qt(pr.qt) }}</strong> {{ a.unita }}</span>
+                                    <span class="muted">dal {{ data_it(pr.dal) }}</span> {{ eta(pr.giorni) }}
                                 </a>
                                 {% endfor %}
                             </div>
@@ -135,12 +145,56 @@
             <p>{% if puo_modificare %}Aggiungi il primo articolo con "Nuovo articolo".{% else %}La segreteria non ha ancora caricato articoli.{% endif %}</p>
         </div>
         {% endif %}
+        </div>
+
+        <div class="tab-pane" data-pane="prenotazioni" hidden>
+            {% if prenotazioni %}
+            <p class="muted pren-intro"><i class="fas fa-info-circle"></i> Tutte le prenotazioni di magazzino, <strong>le più vecchie in cima</strong>: un preventivo fermo da molto tempo probabilmente non verrà firmato. Aprilo e valuta se annullarlo per liberare il materiale.</p>
+            <div class="table-wrap">
+                <table class="styled-table" id="pren-table">
+                    <thead>
+                        <tr>
+                            <th>Preventivo</th>
+                            <th>Cliente</th>
+                            <th>Articolo</th>
+                            <th class="right">Q.tà</th>
+                            <th>Stato</th>
+                            <th>Prenotato dal</th>
+                            <th class="right">Da</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for pr in prenotazioni %}
+                        <tr class="{{ 'row-oltre' if pr.sovraprenotato }}">
+                            <td data-label="Preventivo"><a href="{{ url_for('editor_preventivo', quote_id=pr.numero) }}" class="pren-link"><strong>{{ pr.numero }}</strong></a>
+                                {% if pr.venditore %}<div class="cell-sub">{{ pr.venditore }}</div>{% endif %}</td>
+                            <td data-label="Cliente">{{ pr.cliente or '—' }}</td>
+                            <td data-label="Articolo">{% if pr.sovraprenotato %}<span class="icona-oltre" title="{{ avviso_oltre }}" tabindex="0"><i class="fas fa-exclamation-triangle"></i></span> {% endif %}{{ pr.articolo }}
+                                {% if pr.codice %}<div class="cell-sub">{{ pr.codice }}</div>{% endif %}</td>
+                            <td class="right nowrap" data-label="Q.tà"><strong>{{ qt(pr.qt) }}</strong> {{ pr.unita }}</td>
+                            <td data-label="Stato"><span class="muted">{{ pr.stato }}</span></td>
+                            <td class="nowrap" data-label="Prenotato dal">{{ data_it(pr.dal) }}</td>
+                            <td class="right" data-label="Da">{{ eta(pr.giorni) }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <div class="empty-state">
+                <i class="fas fa-bookmark"></i>
+                <h4>Nessuna prenotazione</h4>
+                <p>Nessun preventivo ha in prenotazione articoli del magazzino.</p>
+            </div>
+            {% endif %}
+        </div>
     </div>
 
     <p class="muted mag-legend">
         <i class="fas fa-info-circle"></i>
         Un articolo aggiunto a un preventivo commerciale resta <strong>prenotato</strong> finché è «In magazzino»; quando in Gestione consegna viene <strong>prelevato</strong> esce dalla giacenza (bolla e consegna non lo scalano di nuovo).
-        Se la riga viene tolta o il preventivo annullato la prenotazione si libera.
+        Se la riga viene tolta o il preventivo annullato la prenotazione si libera; se il preventivo viene riaperto torna prenotata.
+        Si può prenotare fino al {{ (TOLLERANZA_PRENOTAZIONE * 100) | round | int }}% oltre la giacenza (non tutti i preventivi vengono firmati): oltre il 100% l'articolo è segnato in <span class="testo-oltre"><i class="fas fa-exclamation-triangle"></i> rosso</span>.
     </p>
 </div>
 
@@ -227,6 +281,21 @@
 .mag-err { display: none; color: var(--danger-text); font-size: 13px; margin-bottom: 8px; }
 .mov-pos { color: var(--success-text); font-weight: 600; }
 .mov-neg { color: var(--danger-text); font-weight: 600; }
+.mag-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.mag-tab { display: inline-flex; align-items: center; gap: 7px; padding: 8px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); color: var(--text-muted); font-weight: 600; font-size: 14px; cursor: pointer; font-family: inherit; }
+.mag-tab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.mag-tab.active .testo-oltre { color: #fff; }
+.tab-count { font-size: 12px; background: rgba(0,0,0,.08); border-radius: 10px; padding: 1px 7px; }
+.mag-tab.active .tab-count { background: rgba(255,255,255,.25); }
+.kpi-link { text-decoration: none; color: inherit; cursor: pointer; }
+.kpi-link:hover { border-color: var(--accent); }
+.testo-oltre { color: var(--danger-text); font-weight: 600; }
+tr.row-oltre > td { background: hsl(0, 86%, 97%); }
+tr.row-oltre > td:first-child { box-shadow: inset 3px 0 0 hsl(0, 72%, 51%); }
+.icona-oltre { color: hsl(0, 72%, 48%); cursor: help; }
+.pren-intro { font-size: 13px; padding: 12px 18px 0; margin: 0; }
+.pren-link { color: var(--accent); text-decoration: none; }
+.chip.neutral { background: var(--neutral-bg, #f1f3f6); color: var(--neutral-text, #4b5563); border: 1px solid var(--neutral-border, #e2e5ea); }
 </style>
 
 <script>
@@ -252,6 +321,27 @@ document.addEventListener('DOMContentLoaded', () => {
             if (next && next.classList.contains('pren-row') && !show) next.style.display = 'none';
         });
     });
+
+    // --- Schede Articoli / Prenotazioni ---
+    const apriScheda = (nome) => {
+        document.querySelectorAll('.mag-tab').forEach(t => t.classList.toggle('active', t.dataset.tab === nome));
+        document.querySelectorAll('.tab-pane').forEach(p => { p.hidden = p.dataset.pane !== nome; });
+        document.querySelectorAll('[data-solo-tab]').forEach(el => { el.style.display = el.dataset.soloTab === nome ? '' : 'none'; });
+    };
+    document.querySelectorAll('.mag-tab').forEach(t => t.addEventListener('click', () => {
+        apriScheda(t.dataset.tab);
+        history.replaceState(null, '', t.dataset.tab === 'prenotazioni' ? '#prenotazioni' : location.pathname);
+    }));
+    document.querySelectorAll('.kpi-link').forEach(k => k.addEventListener('click', (e) => {
+        e.preventDefault(); apriScheda(k.dataset.tab); history.replaceState(null, '', '#' + k.dataset.tab);
+        document.querySelector('.mag-tabs')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }));
+    if (location.hash === '#prenotazioni') apriScheda('prenotazioni');
+    // Avviso del triangolo anche al tocco (da telefono non c'e' il passaggio del mouse)
+    document.querySelectorAll('.icona-oltre').forEach(ic => ic.addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        if (window.showNotification) window.showNotification('Prenotato oltre la giacenza', ic.title);
+    }));
 
     // --- Prenotazioni (espandi/chiudi) ---
     document.querySelectorAll('.toggle-pren').forEach(btn => btn.addEventListener('click', () => {

@@ -194,15 +194,45 @@ f = [(k, "1" if k == "r[0][qt]" else v) for k, v in form_editor("PREV-5")]
 r = salva("PREV-5", f)
 verifica(g.load_quote("PREV-5")["righe"][0]["qt"] == "2" and r["avvisi"], "quantità riportata a 2 con avviso")
 
-print("8. Avviso quando si prenota oltre il disponibile")
+print("8. Avvisi quando si prenota oltre la giacenza (entro e oltre la tolleranza del 15%)")
+d = SessionLocal(); d.get(ArticoloMagazzino, AID).giacenza = 100.0; d.commit(); d.close()   # rettifica di prova
 prev("PREV-6", [], stato="Bozza")
-disp = stato()[2]
-r = salva("PREV-6", form_editor("PREV-6"), [("r[0][articolo]", "Collante"), ("r[0][unt]", "PZ"),
-                                           ("r[0][qt]", str(int(disp) + 5)), ("r[0][prezzo_catalogo]", "5,00"),
-                                           ("r[0][id_articolo_magazzino]", str(AID))])
-verifica(r["success"] and any("mancano 5" in a for a in r["avvisi"]), f"avviso «mancano 5» ({r['avvisi']})")
+giac, pren, disp = stato()
+nuova = lambda q: [("r[0][articolo]", "Collante"), ("r[0][unt]", "PZ"), ("r[0][qt]", str(q)),
+                   ("r[0][prezzo_catalogo]", "5,00"), ("r[0][id_articolo_magazzino]", str(AID))]
+r = salva("PREV-6", form_editor("PREV-6"), nuova(int(disp) + 10))
+verifica(r["success"] and any("entro la tolleranza" in a for a in r["avvisi"]), f"oltre la giacenza, entro il 15% ({r['avvisi']})")
+x = g.load_quote("PREV-6")["righe"][0]
+verifica(x.get("prenotato_il") == g.datetime.date.today().isoformat(), "riga nuova con la data di prenotazione")
 r = salva("PREV-6", form_editor("PREV-6"))
 verifica(not r["avvisi"], "nessun nuovo avviso se la quantità non aumenta")
+f = [(k, str(int(disp) + 30) if k == "r[0][qt]" else v) for k, v in form_editor("PREV-6")]
+r = salva("PREV-6", f)
+verifica(any("oltre la tolleranza" in a for a in r["avvisi"]), f"oltre il 115%: avviso più forte ({r['avvisi']})")
+a = [x for x in g._articoli_magazzino_con_disponibilita() if x["id"] == AID][0]
+verifica(a["sovraprenotato"] and abs(a["prenotabile"] - (a["giacenza"] * 1.15 - a["prenotato"])) < 1e-6, "articolo segnato e prenotabile calcolato")
+html = c.get("/magazzino").get_data(as_text=True)
+verifica('row-oltre' in html and 'icona-oltre' in html and 'verifica i preventivi vecchi' in html, "pagina Magazzino: riga rossa con triangolo e avviso")
+verifica('data-pane="prenotazioni"' in html and "PREV-6" in html, "scheda Prenotazioni con i preventivi")
+verifica("Oltre giacenza" in c.get("/preventivo/edit/PREV-6").get_data(as_text=True), "editor: badge «Oltre giacenza»")
+
+print("8b. Da quanto tempo: le prenotazioni vecchie in cima")
+prev("PREV-VECCHIO", [riga_mag(1)], stato="Inviato", data="2026-09-01")
+pr = g.calcola_prenotazioni_magazzino()[AID]["preventivi"]
+verifica(pr[0]["numero"] == "PREV-VECCHIO" and pr[0]["dal"] == "2026-09-01" and pr[0]["giorni"] > 60,
+         f"la più vecchia è in cima con la data del preventivo ({pr[0]['numero']}, {pr[0]['giorni']} gg)")
+
+print("8c. Preventivo annullato e poi riaperto: il materiale torna prenotato")
+p = g.load_quote("PREV-VECCHIO"); p["stato"] = "Annullato"; g.save_quote("PREV-VECCHIO", p)
+verifica(not any(x["numero"] == "PREV-VECCHIO" for x in g.calcola_prenotazioni_magazzino()[AID]["preventivi"]), "annullato: prenotazione libera")
+from werkzeug.security import generate_password_hash  # noqa: E402
+d = SessionLocal(); d.query(Utente).filter_by(username="vale").first().password_hash = generate_password_hash("pw"); d.commit(); d.close()
+r = c.post("/preventivo/PREV-VECCHIO/sblocca", json={"password": "pw"}).get_json()
+verifica(r["success"] and g.load_quote("PREV-VECCHIO")["righe"][0].get("id_articolo_magazzino") == str(AID), "riaperto in Bozza, riga ancora legata al magazzino")
+verifica(any(x["numero"] == "PREV-VECCHIO" for x in g.calcola_prenotazioni_magazzino()[AID]["preventivi"]), "di nuovo prenotato")
+r = c.get("/preventivo/PREV-6/clona").get_json()
+nuovo = g.load_quote(r["nuovo_id"])["righe"][0]
+verifica(nuovo.get("prenotato_il") == g.datetime.date.today().isoformat() and not nuovo.get("rid"), "preventivo clonato: prenotazione con la data di oggi")
 
 print("9. Riga alterata (scaricato perso dopo la consegna): niente doppio scarico")
 prev("PREV-7", [riga_mag(2, stato_consegna="Pronto per Consegna")])
