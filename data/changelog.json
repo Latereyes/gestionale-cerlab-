@@ -26,13 +26,8 @@
       "<b>Preleva dal magazzino:</b> selezionando gli articoli del magazzino il tasto diventa «Preleva dal magazzino». La merce passa a «Prelevato» (pronto per la consegna) ed esce subito dalla giacenza, così il conteggio fisico torna con quello del gestionale. Bolla e consegna non la scalano una seconda volta.",
       "<b>Annullo:</b> con «Annulla stato» si può rimettere un articolo «In magazzino»: la parte non consegnata rientra in giacenza.",
       "<b>Correzione:</b> salvare un preventivo da una pagina dell'editor aperta da tempo (anche con Anteprima o PDF) poteva riportare indietro lo stato di consegna e far risultare un articolo già consegnato di nuovo prenotato. Ora l'editor non modifica più consegne e magazzino, e le righe spostate tengono i loro dati.",
-      "<b>Avvisi:</b> salvando un preventivo che prenota più pezzi di quelli disponibili compare un avviso; una riga già prelevata non si può eliminare né scendere sotto la quantità prelevata.",
-      "<b>Guida illustrata:</b> <a href='/static/guide/guida_prelievo_magazzino.pdf' target='_blank'>scarica la guida al prelievo dal magazzino (PDF)</a>, con i passaggi da PC e da telefono."
-    ],
-    "guida": {
-      "titolo": "Guida al prelievo dal magazzino (PDF)",
-      "url": "/static/guide/guida_prelievo_magazzino.pdf"
-    }
+      "<b>Avvisi:</b> salvando un preventivo che prenota più pezzi di quelli disponibili compare un avviso; una riga già prelevata non si può eliminare né scendere sotto la quantità prelevata."
+    ]
   },
   {
     "version": "3.6.3",
