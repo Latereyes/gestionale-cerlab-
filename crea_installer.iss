@@ -1,4 +1,4 @@
-#define MyAppVersion "3.6.4"
+#define MyAppVersion "3.6.5"
 ; Script Inno Setup per Gestionale Preventivi
 
 [Setup]
