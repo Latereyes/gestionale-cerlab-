@@ -53,7 +53,7 @@
                             <th class="col-qta right">Q.tà</th>
                             <th class="col-data">Arrivo Previsto</th>
                             <th class="col-stato">Stato</th>
-                            <th class="col-data">Data Arrivo</th>
+                            <th class="col-data">{{ 'Data Prelievo' if ordine.da_magazzino else 'Data Arrivo' }}</th>
                             <th class="col-data">Data Consegna</th>
                             <th class="actions-column col-azioni"></th>
                         </tr>
