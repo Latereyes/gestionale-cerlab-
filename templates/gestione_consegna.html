@@ -31,7 +31,7 @@
                 <div class="order-info">
                     {% if ordine.da_magazzino %}
                     <h3><i class="fas fa-warehouse"></i> Articoli dal <strong>Magazzino</strong></h3>
-                    <span class="muted">Già in sede: alla consegna vengono scalati dalla giacenza</span>
+                    <span class="muted">Già in sede e prenotati. Con <strong>Preleva dal magazzino</strong> escono dalla giacenza e diventano «Pronto per consegna».</span>
                     {% else %}
                     <h3>Ordine Fornitore: <strong>{{ ordine.numero_conferma }}</strong></h3>
                     <span class="muted">Fornitore: <strong>{{ ordine.azienda }}</strong></span>
@@ -74,7 +74,8 @@
                                         data-articolo="{{ item.articolo }}"
                                         data-unt="{{ item.unt }}"
                                         data-qt="{{ item.qt }}"
-                                        data-qt-consegnata="{{ item.qt_consegnata | default('0', true) }}">
+                                        data-qt-consegnata="{{ item.qt_consegnata | default('0', true) }}"
+                                        data-magazzino="{{ 'true' if ordine.da_magazzino else 'false' }}">
                             </td>
                             <td class="cell-articolo">{{ item.articolo }}
                                 {% if item.consegne and not is_edile %}
@@ -100,7 +101,7 @@
                                 <div class="qt-sub qt-bolla">in bolla {{ item.qt_bolla }}</div>
                                 {% endif %}
                             </td>
-                            <td class="center muted cell-previsto" data-label="Arrivo previsto">{{ ordine.data_arrivo or '...' }}</td>
+                            <td class="center muted cell-previsto" data-label="Arrivo previsto">{{ 'In sede' if ordine.da_magazzino else (ordine.data_arrivo or '...') }}</td>
                             <td class="cell-stato" data-label="Stato">
                                 {% set status = item.stato_consegna | default('Da Consegnare', true) %}
                                 {% if status | lower == 'consegnato' %}
@@ -110,13 +111,17 @@
                                      <span class="status-tag status-bolla">{{ 'In DDT ' ~ bb.numero_ddt if bb and bb.numero_ddt else 'In Bolla (' ~ (item.bolla_id or '').split('-')[-1] ~ ')' }}{{ ' · parziale' if item.qt_bolla else '' }}</span>
                                 {% elif status | lower == 'pronto per consegna' and item.consegne and not is_edile %}
                                      <span class="status-tag status-parziale" title="Consegna parziale: la rimanenza è in attesa di consegna">Parz. consegnato</span>
+                                {% elif status | lower == 'pronto per consegna' and ordine.da_magazzino %}
+                                     <span class="status-tag warning" title="Prelevato dallo scaffale: già fuori dalla giacenza"><i class="fas fa-dolly"></i>&nbsp;Prelevato</span>
                                 {% elif status | lower == 'pronto per consegna' %}
                                      <span class="status-tag warning">Pronto</span>
+                                {% elif ordine.da_magazzino %}
+                                     <span class="status-tag status-magazzino" title="Sullo scaffale e prenotato: conta ancora nella giacenza"><i class="fas fa-warehouse"></i>&nbsp;In magazzino</span>
                                 {% else %}
                                      <span class="status-tag danger">In Arrivo</span>
                                 {% endif %}
                             </td>
-                            <td class="center muted cell-arrivo" data-label="Arrivato">{{ item.data_arrivo_in_house or '...' }}</td>
+                            <td class="center muted cell-arrivo" data-label="{{ 'Prelevato' if ordine.da_magazzino else 'Arrivato' }}">{{ item.data_arrivo_in_house or '...' }}</td>
                             <td class="center muted cell-consegna{{ '' if item.data_consegna else ' vuota' }}" data-label="Consegnato">{{ item.data_consegna or '...' }}</td>
                             <td class="row-actions">
                                 {% if item.bolla_id %}
@@ -168,7 +173,7 @@
                 <i class="fas fa-box"></i> Riporta a "Pronto per Consegna"
             </button>
             <button type="button" id="btn-revert-da-consegnare" class="btn btn-outline full-width">
-                <i class="fas fa-shipping-fast"></i> Riporta a "Da Consegnare"
+                <i class="fas fa-shipping-fast"></i> <span id="testo-revert-da-consegnare">Riporta a "Da Consegnare"</span>
             </button>
             <button type="button" id="btn-revert-ultima-consegna" class="btn btn-outline full-width hidden">
                 <i class="fas fa-undo"></i> Annulla l'ultima consegna (torna "In Bolla")
@@ -485,6 +490,7 @@
 /* DDT e consegne parziali */
 .qt-sub { font-size: 10.5px; color: var(--text-muted); white-space: nowrap; }
 .qt-sub.qt-bolla { color: var(--info-text); font-weight: 600; }
+.status-tag.status-magazzino { background: hsl(190,70%,93%); color: hsl(190,80%,26%); border-color: hsl(190,55%,76%); }
 .status-tag.status-parziale { background: hsl(270,70%,94%); color: hsl(270,50%,38%); border-color: hsl(270,60%,82%); }
 .consegne-storico { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .consegna-chip { font-size: 10.5px; color: var(--text-muted); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 1px 6px; }
@@ -564,7 +570,7 @@
     </div>
 
      <div class="actions-group">
-        <button type="button" id="btn-marca-pronto" class="btn warning hidden"><i class="fas fa-box"></i> Merce Arrivata</button>
+        <button type="button" id="btn-marca-pronto" class="btn warning hidden"><i class="fas fa-box"></i> <span class="btn-pronto-testo">Merce Arrivata</span></button>
         {% if session.user_role in ['segreteria', 'amministratore', 'ceo'] %}
         <button type="button" id="btn-crea-bolla" class="btn primary hidden"><i class="fas fa-receipt"></i> Crea Bolla</button>
         <button type="button" id="btn-marca-consegnato" class="btn success hidden"><i class="fas fa-check-double"></i> Marca Consegnato</button>
@@ -770,7 +776,15 @@ document.addEventListener('DOMContentLoaded', () => {
         const tuttiConConsegne = anyChecked && checkedBoxes.every(cb => cb.dataset.hasConsegne === 'true');
         const canRevert = anyChecked && (!lowerStatuses.includes('da consegnare') || tuttiConConsegne);
 
-        if (btnMarcaPronto) btnMarcaPronto.classList.toggle('hidden', !canMarkPronto);
+        if (btnMarcaPronto) {
+            btnMarcaPronto.classList.toggle('hidden', !canMarkPronto);
+            // Righe dal magazzino: lo stesso passaggio e' il prelievo dallo scaffale
+            const nMag = checkedBoxes.filter(cb => cb.dataset.magazzino === 'true').length;
+            const testo = nMag === 0 ? 'Merce Arrivata'
+                : (nMag === checkedBoxes.length ? 'Preleva dal magazzino' : 'Merce arrivata / prelevata');
+            btnMarcaPronto.querySelector('.btn-pronto-testo').textContent = testo;
+            btnMarcaPronto.querySelector('i').className = nMag ? 'fas fa-dolly' : 'fas fa-box';
+        }
         if (btnCreaBolla) btnCreaBolla.classList.toggle('hidden', !canCreateBolla);
         if (btnMarcaConsegnato) btnMarcaConsegnato.classList.toggle('hidden', !canMarkConsegnato);
         if (btnAnnullaStato) btnAnnullaStato.classList.toggle('hidden', !canRevert);
@@ -879,6 +893,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const canUndoLast = !isEdile && checkedItems.every(cb => cb.dataset.hasConsegne === 'true'
                 && cb.dataset.status.toLowerCase() !== 'in bolla');
             if (btnRevertUltima) btnRevertUltima.classList.toggle('hidden', !canUndoLast);
+            const tuttiMagazzino = checkedItems.every(cb => cb.dataset.magazzino === 'true');
+            document.getElementById('testo-revert-da-consegnare').textContent = tuttiMagazzino
+                ? 'Rimetti «In magazzino» (la parte non consegnata torna in giacenza)'
+                : 'Riporta a "Da Consegnare"';
             revertModal.style.display = 'flex';
         });
     }

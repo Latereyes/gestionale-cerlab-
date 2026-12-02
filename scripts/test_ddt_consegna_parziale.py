@@ -123,7 +123,8 @@ rr = righe()
 verifica(rr[0]["stato_consegna"] == "Pronto per Consegna" and rr[0]["qt_consegnata"] == "30"
          and not rr[0].get("bolla_id") and not rr[0].get("qt_bolla"), "gres: consegnati 30, 70 in attesa di consegna")
 verifica(rr[0]["consegne"][0]["bolla_id"] == b1["id"] and rr[0]["consegne"][0]["qt"] == "30", "storico della consegna sulla riga")
-verifica(giacenza() == 16, f"magazzino: scaricati solo 4 pezzi (giacenza {giacenza()})")
+# Il collante era gia' "Pronto per Consegna", cioe' prelevato: esce tutto (10), una volta sola
+verifica(giacenza() == 10, f"magazzino: il collante pronto (prelevato) esce tutto (giacenza {giacenza()})")
 p = g.load_quote(Q)
 verifica(p["stato_consegna_globale"] == "Parziale", "stato consegna globale: Parziale")
 html = c.get(f"/consegna/{Q}").get_data(as_text=True)
@@ -148,13 +149,13 @@ verifica(all(x["stato_consegna"] == "Consegnato" for x in rr) and rr[0]["qt_cons
 verifica(giacenza() == 10, f"magazzino: scaricati 10 in totale (giacenza {giacenza()})")
 verifica(g.load_quote(Q)["stato_consegna_globale"] == "Completato", "stato consegna globale: Completato")
 
-print("8. Annulla l'ultima consegna del collante: torna In Bolla nel DDT 2, 6 pezzi tornano in giacenza")
+print("8. Annulla l'ultima consegna del collante: torna In Bolla nel DDT 2, resta prelevato (fuori giacenza)")
 r = c.post(f"/consegna/{Q}/annulla-stato", data={"target_status": "annulla_ultima_consegna", "keep_bolla": "true",
                                                  "indices[]": ["2"]}).get_json()
 verifica(r["success"], "annullo eseguito")
 x = righe()[2]
 verifica(x["stato_consegna"] == "In Bolla" and x["bolla_id"] == b2["id"] and x["qt_consegnata"] == "4", "collante di nuovo nel DDT 2")
-verifica(giacenza() == 16, f"giacenza tornata a 16 ({giacenza()})")
+verifica(giacenza() == 10, f"giacenza invariata: la merce in bolla resta prelevata ({giacenza()})")
 verifica(consegna([2])["success"] and righe()[2]["stato_consegna"] == "Consegnato" and giacenza() == 10, "riconsegnato")
 
 print("9. Annulla la consegna del battiscopa riportandolo a 'Pronto' senza bolla")

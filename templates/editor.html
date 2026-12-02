@@ -101,18 +101,16 @@
                     <div class="rt-body" id="sortable-rows">
                     {% for i, r in enumerate(p.righe) %}
                     <div class="rt-row">
-                        <input type="hidden" name="r[{{i}}][stato_consegna]" value="{{ r.stato_consegna | default('', true) }}" />
-                        <input type="hidden" name="r[{{i}}][bolla_id]" value="{{ r.bolla_id | default('', true) }}" />
-                        <input type="hidden" name="r[{{i}}][id_articolo_magazzino]" value="{{ r.id_articolo_magazzino | default('', true) }}" />
-                        <input type="hidden" name="r[{{i}}][magazzino_scaricato]" value="{{ r.magazzino_scaricato | default('', true) }}" />
+                        {# Codice fisso della riga: consegne e magazzino restano sul server, il form non li rimanda #}
+                        <input type="hidden" name="r[{{i}}][rid]" value="{{ r.rid or ('#' ~ i) }}" />
                         
                         <div class="rt-col col-main">
                             <div class="article-cell-wrapper">
                                 <div class="drag-handle" title="Trascina per riordinare"><i class="fas fa-grip-vertical"></i></div>
                                 <input class="cell-input main-article-input" name="r[{{i}}][articolo]" value="{{ r.articolo }}" placeholder="Nome articolo o descrizione" />
                                 {% if r.id_articolo_magazzino %}
-                                <span class="mag-badge" title="{{ 'Scaricato dal magazzino alla consegna' if r.magazzino_scaricato else 'Prenotato in magazzino fino alla consegna' }}">
-                                    <i class="fas fa-warehouse"></i> {{ 'Scaricato' if r.magazzino_scaricato else 'Prenotato' }}
+                                <span class="mag-badge" title="{{ 'Prelevato: già uscito dalla giacenza del magazzino' if r.magazzino_scaricato else 'In magazzino: prenotato fino al prelievo' }}">
+                                    <i class="fas fa-warehouse"></i> {{ 'Prelevato' if r.magazzino_scaricato else 'Prenotato' }}
                                 </span>
                                 {% endif %}
                                 

@@ -182,7 +182,7 @@
                     <tr data-articolo="{{ item.articolo }}" data-um="{{ item.unt }}" data-qt="{{ item.qt }}" data-codice="{{ item.codice }}">
                         <td>{% if item.codice %}<span class="muted">{{ item.codice }}</span> · {% endif %}{{ item.articolo }}</td>
                         <td>{{ item.unt }}</td><td class="right">{{ item.qt }}</td><td class="right">{{ item.giacenza }}</td>
-                        <td>{% if item.scaricato %}<span class="status-tag success">Scaricato alla consegna</span>{% else %}<span class="status-tag warning">Prenotato</span>{% endif %}</td>
+                        <td>{% if item.scaricato %}<span class="status-tag success">Prelevato dal magazzino</span>{% else %}<span class="status-tag warning">Prenotato</span>{% endif %}</td>
                     </tr>
                     {% endfor %}
                 </tbody>

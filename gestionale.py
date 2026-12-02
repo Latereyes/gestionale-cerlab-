@@ -3819,8 +3819,12 @@ def salva_righe(quote_id):
     p.pop("iva_pct", None)
 
     # --- MODIFICA CHIAVE PER LA PERSISTENZA DEI DATI ---
-    # Non ricostruiamo le righe da zero. Invece, le aggiorniamo.
+    # Non ricostruiamo le righe da zero: ogni riga del form ritrova la sua riga salvata tramite
+    # il codice fisso 'rid' (non la posizione), e i dati di consegna/magazzino restano quelli
+    # del server: un editor aperto da prima di una consegna non li riporta indietro.
     righe_esistenti = p.get("righe", [])
+    righe_prima = list(righe_esistenti)
+    impegno_prima = _impegno_magazzino_righe(righe_esistenti)
     nuove_righe_mappate = {}
     pat = re.compile(r"^r\[(\d+)\]\[(.+)\]$")
     for key, val in form.items():
@@ -3832,19 +3836,9 @@ def salva_righe(quote_id):
                 nuove_righe_mappate.setdefault(i, {})['extra'] = val
             else:
                 nuove_righe_mappate.setdefault(i, {})[field] = val
-    
-    righe_aggiornate = []
-    num_righe_form = len(nuove_righe_mappate)
-    
-    for i in range(max(len(righe_esistenti), num_righe_form)):
-        # Prendi la riga esistente se c'è, altrimenti un dizionario vuoto
-        riga = righe_esistenti[i] if i < len(righe_esistenti) else {}
-        # Aggiorna la riga con i nuovi dati dal form, se presenti
-        if i in nuove_righe_mappate:
-            riga.update(nuove_righe_mappate[i])
-        righe_aggiornate.append(riga)
 
-    p["righe"] = righe_aggiornate
+    p["righe"] = unisci_righe_editor(righe_esistenti, nuove_righe_mappate)
+    avvisi_magazzino = controlla_righe_magazzino(p["righe"])
     # --- FINE MODIFICA CHIAVE ---
 
     def _to_num(x, default=0.0):
@@ -4001,7 +3995,12 @@ def salva_righe(quote_id):
     if request.args.get('delete_row') is not None:
         idx = int(request.args.get('delete_row'))
         if 0 <= idx < len(p["righe"]):
-            p["righe"].pop(idx)
+            if _to_num(p["righe"][idx].get("magazzino_scaricato")) > 1e-9:
+                # La merce e' gia' uscita dal magazzino: prima si annullano prelievo/consegna
+                avvisi_magazzino.append(f"«{str(p['righe'][idx].get('articolo', ''))[:60]}» non è stato eliminato: "
+                                        "è già uscito dal magazzino. Annulla prima prelievo o consegna in Gestione consegna.")
+            else:
+                p["righe"].pop(idx)
         anchor = 'ancora-fine-righe'
 # Gestione aggiunta riga
     elif request.args.get('add_row') == '1':
@@ -4023,10 +4022,16 @@ def salva_righe(quote_id):
     else: 
         flash("Preventivo Salvato.")
         anchor = 'ancora-fine-righe'
-    
+
+    # Righe spostate o eliminate: ordini fornitore e bolle seguono le loro righe
+    rimappa_indici_righe(p, righe_prima)
+    avvisi_magazzino += avvisi_disponibilita(impegno_prima, _impegno_magazzino_righe(p["righe"]))
+    for avviso in avvisi_magazzino:
+        flash(avviso, "warning")
+
     save_quote(quote_id, p)
     
-    if request.form.get("is_ajax") == "1": return jsonify({"success": True})
+    if request.form.get("is_ajax") == "1": return jsonify({"success": True, "avvisi": avvisi_magazzino})
     return redirect(url_for("editor_preventivo", quote_id=quote_id, _anchor=anchor))
 
 def _to_num(x, default=0.0):
@@ -4769,9 +4774,9 @@ def annulla_preventivo(quote_id):
 # === MAGAZZINO ===
 # ===============================================
 # Gli articoli stanno in 'magazzino_articoli'. Una riga di un preventivo commerciale presa dal
-# magazzino porta il campo 'id_articolo_magazzino': finche' non e' consegnata la sua quantita'
-# risulta "prenotata"; quando la consegna viene registrata la giacenza viene scalata e la riga
-# riceve 'magazzino_scaricato' (quantita' scaricata), cosi' non viene scalata due volte.
+# magazzino porta il campo 'id_articolo_magazzino': finche' resta "In magazzino" la sua quantita'
+# risulta "prenotata"; quando viene prelevata (Pronto per Consegna) esce dalla giacenza e la riga
+# riceve 'magazzino_scaricato' (quantita' uscita). Vedi allinea_magazzino().
 
 # Il magazzino e' aperto a tutti gli utenti collegati: consultazione, uso nei preventivi,
 # nuovi articoli, carichi, modifiche ed eliminazioni (basta il login).
@@ -4870,71 +4875,201 @@ def _registra_movimento(db, articolo, delta, tipo, preventivo_id="", note="", co
     return mov
 
 
-def scarica_righe_magazzino(p, indici, quantita=None):
-    """Scala dalla giacenza le righe consegnate prese dal magazzino.
-    'quantita' (indice -> quantita') serve per le consegne parziali: senza, si scala tutto il
-    residuo della riga. 'magazzino_scaricato' tiene il totale gia' scalato, mai oltre la quantita'."""
+# Prelievo: le righe dal magazzino partono "In magazzino" (stato 'Da Consegnare', merce sullo
+# scaffale e solo prenotata). Con "Preleva dal magazzino" passano a "Pronto per Consegna": la merce
+# e' tolta dallo scaffale per prepararla e da quel momento esce dalla giacenza. Bolla e consegna
+# non la scalano di nuovo; riportando la riga "In magazzino" la parte non consegnata rientra.
+STATI_MERCE_PRELEVATA = ("Pronto per Consegna", "In Bolla", "Consegnato")
+
+
+def quantita_uscita_magazzino(r):
+    """Quantita' della riga che deve risultare fuori dal magazzino, ricavata dallo stato:
+    tutta se prelevata (pronta, in bolla o consegnata), altrimenti solo quella gia' consegnata."""
+    qt = max(_to_num(r.get("qt")), 0.0)
+    if (r.get("stato_consegna") or "Da Consegnare") in STATI_MERCE_PRELEVATA:
+        return qt
+    return min(_to_num(r.get("qt_consegnata")), qt)
+
+
+def allinea_magazzino(p, nota_uscita="Prelievo per la consegna", nota_rientro="Rientro in magazzino"):
+    """Porta la giacenza in linea con lo stato delle righe del preventivo prese dal magazzino.
+    Il riferimento sono i movimenti gia' registrati per questo preventivo (scarichi e storni),
+    non il campo 'magazzino_scaricato': cosi' nessun articolo viene scalato o rimesso due volte,
+    anche se una riga era stata alterata. Restituisce gli avvisi (giacenza sotto zero)."""
     if p.get("tipo_preventivo") == "edile":
-        return
+        return []
     righe = p.get("righe", [])
+    per_articolo = {}
+    for i in _indici_righe_magazzino(p):
+        per_articolo.setdefault(_id_articolo_riga(righe[i]), []).append(i)
+    numero = p.get("numero", "")
+    avvisi = []
+    if not per_articolo or not numero:
+        return avvisi
     db = _DBSession()
     try:
-        for i in indici:
-            if not (0 <= i < len(righe)):
-                continue
-            r = righe[i]
-            aid = _id_articolo_riga(r)
-            if not aid:
-                continue
-            gia = _to_num(r.get("magazzino_scaricato"))
-            residuo = _to_num(r.get("qt")) - gia
-            qt = residuo if not quantita or i not in quantita else min(_to_num(quantita[i]), residuo)
+        for aid, indici in per_articolo.items():
             art = db.get(_ArticoloMagazzino, aid)
-            if not art or qt <= 1e-9:
+            if not art:
                 continue
-            nota = "Consegna al cliente" if qt >= residuo - 1e-9 and not gia else "Consegna al cliente (parziale)"
-            _registra_movimento(db, art, -qt, "scarico", p.get("numero", ""), nota)
-            r["magazzino_scaricato"] = _fmt_qt(gia + qt)
+            obiettivo = 0.0
+            for i in indici:
+                uscita = quantita_uscita_magazzino(righe[i])
+                obiettivo += uscita
+                if uscita > 1e-9:
+                    righe[i]["magazzino_scaricato"] = _fmt_qt(uscita)
+                else:
+                    righe[i].pop("magazzino_scaricato", None)
+            gia_uscito = -sum(q or 0.0 for (q,) in db.query(_MovimentoMagazzino.quantita).filter(
+                _MovimentoMagazzino.articolo_id == aid, _MovimentoMagazzino.preventivo_id == numero,
+                _MovimentoMagazzino.tipo.in_(("scarico", "storno"))).all())
+            delta = round(obiettivo - gia_uscito, 3)
+            if delta > 1e-9:
+                _registra_movimento(db, art, -delta, "scarico", numero, nota_uscita)
+                if (art.giacenza or 0.0) < -1e-9:
+                    avvisi.append(f"«{art.descrizione}»: la giacenza è andata sotto zero ({_fmt_qt(art.giacenza)} "
+                                  f"{art.unita or ''}). Controlla il magazzino: forse manca un carico merce.")
+            elif delta < -1e-9:
+                _registra_movimento(db, art, -delta, "storno", numero, nota_rientro)
         db.commit()
     except Exception:
         db.rollback()
         raise
     finally:
         db.close()
+    return avvisi
 
 
-def storna_righe_magazzino(p, indici, quantita=None):
-    """Se una consegna viene annullata, rimette in giacenza quanto era stato scaricato
-    (con 'quantita', indice -> quantita', solo quella parte: annullo di una consegna parziale)."""
-    if p.get("tipo_preventivo") == "edile":
-        return
-    righe = p.get("righe", [])
+# --- Salvataggio dall'editor ---
+# Campi di riga gestiti solo dal server (consegne e magazzino): l'editor non li cambia mai.
+# 'rid' e' il codice fisso della riga: il form lo rimanda e il server ritrova la riga giusta anche
+# se nel frattempo le righe sono state spostate.
+CAMPI_RIGA_GESTITI = ("rid", "stato_consegna", "bolla_id", "qt_bolla", "qt_consegnata", "consegne",
+                      "data_consegna", "data_arrivo_in_house", "magazzino_scaricato", "id_articolo_magazzino")
+
+
+def unisci_righe_editor(esistenti, dal_form):
+    """Aggiorna le righe salvate con i campi arrivati dall'editor (indice del form -> campi).
+    - le righe gia' salvate si riconoscono dal 'rid' ("#n" = posizione n, per le righe senza codice);
+      i campi di consegna/magazzino restano quelli salvati;
+    - una riga nuova (senza 'rid') puo' portare solo il legame con l'articolo di magazzino;
+    - una riga con 'rid' che sul server non esiste piu' (eliminata da un'altra pagina) non si ricrea;
+    - le righe salvate assenti dal form (aggiunte altrove nel frattempo) restano in fondo."""
+    per_rid = {}
+    for k, r in enumerate(esistenti):
+        if r.get("rid"):
+            per_rid.setdefault(str(r["rid"]), k)
+    # Pagina aperta prima dell'aggiornamento (form senza codici): si abbina per posizione come prima
+    vecchio_form = not any("rid" in c for c in dal_form.values())
+    usate, risultato = set(), []
+    for i in sorted(dal_form):
+        campi = dict(dal_form[i])
+        rid = str(campi.get("rid") or "").strip()
+        if vecchio_form and i < len(esistenti):
+            rid = f"#{i}"
+        k = None
+        if rid.startswith("#"):
+            try:
+                k = int(rid[1:])
+            except ValueError:
+                k = None
+            if k is not None and not 0 <= k < len(esistenti):
+                k = None
+        elif rid:
+            k = per_rid.get(rid)
+            if k is None:
+                continue
+        if k is not None and k in usate:
+            continue
+        for campo in CAMPI_RIGA_GESTITI:
+            if k is None and campo == "id_articolo_magazzino":
+                continue
+            campi.pop(campo, None)
+        if k is None:
+            riga = {}
+        else:
+            riga = esistenti[k]
+            usate.add(k)
+            if _to_num(riga.get("magazzino_scaricato")) > 1e-9 and not str(campi.get("articolo", "x")).strip():
+                campi.pop("articolo", None)   # merce gia' uscita: la riga non si cancella svuotandola
+        riga.update(campi)
+        risultato.append(riga)
+    risultato += [r for k, r in enumerate(esistenti) if k not in usate]
+    for r in risultato:
+        if not r.get("rid"):
+            r["rid"] = uuid.uuid4().hex[:10]
+    return risultato
+
+
+def controlla_righe_magazzino(righe):
+    """La quantita' di una riga di magazzino non scende sotto quanto e' gia' uscito."""
+    avvisi = []
+    for r in righe:
+        if not _id_articolo_riga(r):
+            continue
+        uscita = _to_num(r.get("magazzino_scaricato"))
+        if uscita > 1e-9 and _to_num(r.get("qt")) < uscita - 1e-9:
+            r["qt"] = _fmt_qt(uscita)
+            avvisi.append(f"«{str(r.get('articolo', ''))[:60]}»: la quantità non può scendere sotto "
+                          f"{_fmt_qt(uscita)} {r.get('unt') or ''}, già uscita dal magazzino.")
+    return avvisi
+
+
+def _impegno_magazzino_righe(righe):
+    """articolo_id -> quantita' ancora da prelevare (prenotata) dalle righe di un preventivo."""
+    impegno = {}
+    for r in righe:
+        aid = _id_articolo_riga(r)
+        if not aid or not str(r.get("articolo", "")).strip():
+            continue
+        q = _to_num(r.get("qt")) - _to_num(r.get("magazzino_scaricato"))
+        if q > 1e-9:
+            impegno[aid] = impegno.get(aid, 0.0) + q
+    return impegno
+
+
+def avvisi_disponibilita(prima, dopo):
+    """Avvisi per gli articoli di cui il preventivo ora prenota piu' di quanto e' disponibile.
+    'prima' e 'dopo' sono le prenotazioni del preventivo prima e dopo il salvataggio."""
+    aumentati = [aid for aid, q in dopo.items() if q > prima.get(aid, 0.0) + 1e-9]
+    if not aumentati:
+        return []
+    prenotazioni = calcola_prenotazioni_magazzino()   # ancora con le righe di prima di questo preventivo
+    avvisi = []
     db = _DBSession()
     try:
-        for i in indici:
-            if not (0 <= i < len(righe)):
-                continue
-            r = righe[i]
-            aid = _id_articolo_riga(r)
-            scaricato = _to_num(r.get("magazzino_scaricato"))
-            if not aid or scaricato <= 0:
-                continue
-            q = scaricato if not quantita or i not in quantita else min(_to_num(quantita[i]), scaricato)
-            if q <= 1e-9:
-                continue
+        for aid in aumentati:
             art = db.get(_ArticoloMagazzino, aid)
-            if art:
-                _registra_movimento(db, art, q, "storno", p.get("numero", ""), "Consegna annullata")
-            if scaricato - q > 1e-9:
-                r["magazzino_scaricato"] = _fmt_qt(scaricato - q)
-            else:
-                r.pop("magazzino_scaricato", None)
-        db.commit()
-    except Exception:
-        db.rollback()
-        raise
+            if not art:
+                continue
+            disponibile = (art.giacenza or 0.0) - (prenotazioni.get(aid, {}).get("qt", 0.0)
+                                                   - prima.get(aid, 0.0) + dopo[aid])
+            if disponibile < -1e-9:
+                avvisi.append(f"Magazzino: «{art.descrizione}» è prenotato oltre la disponibilità, mancano "
+                              f"{_fmt_qt(-disponibile)} {art.unita or ''}. Fai un carico merce o riduci la quantità.")
     finally:
         db.close()
+    return avvisi
+
+
+def rimappa_indici_righe(p, righe_prima):
+    """Dopo che l'editor ha spostato o eliminato righe, ordini fornitore e bolle seguono le loro righe."""
+    pos = {id(r): j for j, r in enumerate(p.get("righe", []))}
+    mappa = {i: pos.get(id(r)) for i, r in enumerate(righe_prima)}
+    if all(mappa[i] == i for i in mappa):
+        return
+
+    def nuovi(indici):
+        return [mappa[i] for i in indici if isinstance(i, int) and mappa.get(i) is not None]
+
+    for o in p.get("ordini_fornitore", []):
+        o["indici_righe"] = sorted(nuovi(o.get("indici_righe", [])))
+    for b in p.get("bolle", []):
+        b["indici_righe"] = nuovi(b.get("indici_righe", []))
+        for chiave in ("quantita", "note_righe"):
+            if isinstance(b.get(chiave), dict):
+                b[chiave] = {str(mappa[int(k)]): v for k, v in b[chiave].items()
+                             if str(k).isdigit() and mappa.get(int(k)) is not None}
 
 
 def costo_righe_magazzino(p):
@@ -7297,6 +7432,9 @@ def marca_pronto(quote_id):
             if 0 <= index < len(p["righe"]):
                 p["righe"][index]["stato_consegna"] = "Pronto per Consegna"
                 p["righe"][index]["data_arrivo_in_house"] = today_str
+        # Righe dal magazzino: "Pronto per Consegna" = prelevate dallo scaffale, escono dalla giacenza
+        for avviso in allinea_magazzino(p, "Prelievo per la consegna"):
+            flash(avviso, "warning")
 
     aggiorna_stato_consegna_globale(p) 
 
@@ -7348,9 +7486,9 @@ def marca_consegnato(quote_id):
     else:
         # Si consegna la quantita' della bolla (consegna parziale) o tutto il residuo.
         # Se resta qualcosa, la riga torna "Pronto per Consegna": la rimanenza attende la prossima bolla.
-        quantita_consegnate = registra_consegna_righe(p, indici_da_marcare, today_str)
-        # Gli articoli presi dal magazzino escono dalla giacenza alla consegna (solo la parte consegnata)
-        scarica_righe_magazzino(p, indici_da_marcare, quantita_consegnate)
+        registra_consegna_righe(p, indici_da_marcare, today_str)
+        # Articoli dal magazzino: di norma gia' usciti al prelievo; qui si scala solo cio' che manca
+        allinea_magazzino(p, "Consegna al cliente")
 
     aggiorna_stato_consegna_globale(p)
     aggiorna_stato_avanzamento(p)
@@ -7406,15 +7544,12 @@ def annulla_stato_consegna(quote_id):
         if target_status not in ("Pronto per Consegna", "Da Consegnare", ANNULLA_ULTIMA_CONSEGNA):
             return jsonify({"success": False, "error": "Stato non valido."})
         try:
-            da_stornare = annulla_consegne_righe(p, item_indices, target_status, keep_bolla)
+            annulla_consegne_righe(p, item_indices, target_status, keep_bolla)
         except ValueError as e:
             return jsonify({"success": False, "error": str(e)})
-        # Consegna annullata: quanto era stato scaricato dal magazzino torna in giacenza
-        if da_stornare:
-            parziali = {i: q for i, q in da_stornare.items() if q is not None}
-            storna_righe_magazzino(p, [i for i, q in da_stornare.items() if q is None])
-            if parziali:
-                storna_righe_magazzino(p, list(parziali), parziali)
+        # Articoli dal magazzino: la giacenza segue il nuovo stato. Tornando "In magazzino"
+        # (Da Consegnare) la parte non consegnata rientra; restando pronta/in bolla resta fuori.
+        allinea_magazzino(p, "Prelievo per la consegna", "Rientro in magazzino")
     
     # Ricalcola lo stato globale e salva
     aggiorna_stato_consegna_globale(p)
