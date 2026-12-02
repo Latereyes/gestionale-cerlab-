@@ -1,5 +1,23 @@
 [
   {
+    "version": "3.6.5",
+    "date": "02/12/2026",
+    "title": "Magazzino: tolleranza e scheda Prenotazioni",
+    "changes": [
+      "<b>Tolleranza del 15%:</b> dal pannello Magazzino dell'editor si può prenotare fino al 15% oltre la giacenza reale, perché non tutti i preventivi vengono firmati. Il pannello mostra quanti pezzi sono ancora prenotabili. CEO e amministratori possono cambiare la percentuale dal tasto <b>TOLL.</b> fra i tasti a destra della pagina Magazzino (da telefono nel menu ⋮).",
+      "<b>Prenotato oltre la giacenza:</b> quando un articolo è prenotato oltre il 100% della giacenza, la sua riga diventa <b>rossa con un triangolo</b> nella pagina Magazzino, nel pannello e nelle righe del preventivo. Passando il mouse (o toccando, da telefono) compare l'avviso: verificare i preventivi vecchi, fare un nuovo ordine oppure annullarne qualcuno.",
+      "<b>Scheda Prenotazioni:</b> nella pagina Magazzino la nuova scheda elenca tutti i preventivi che hanno materiale prenotato, <b>i più vecchi in cima</b>, con la data e da quanti giorni (giallo oltre 30, rosso oltre 60). Serve a capire quali preventivi fermi annullare per liberare materiale.",
+      "<b>Preventivo annullato e riaperto:</b> gli articoli del magazzino tornano prenotati; se si supera la giacenza compare l'avviso. Lo stesso vale per un preventivo clonato.",
+      "<b>Avvisi:</b> salvando un preventivo che prenota oltre la giacenza compare un avviso (più forte oltre la tolleranza); una riga già prelevata non si può eliminare né scendere sotto la quantità prelevata.",
+      "<b>Catalogo:</b> corretto un errore che in alcuni casi impediva di aggiornare il catalogo prodotti dopo il salvataggio di un preventivo.",
+      "<b>Guida aggiornata:</b> <a href='/static/guide/guida_prelievo_magazzino.pdf' target='_blank'>scarica la guida al magazzino: prenotazioni e prelievo (PDF)</a>, con la tolleranza e la scheda Prenotazioni."
+    ],
+    "guida": {
+      "titolo": "Guida al magazzino: prenotazioni e prelievo (PDF)",
+      "url": "/static/guide/guida_prelievo_magazzino.pdf"
+    }
+  },
+  {
     "version": "3.6.4",
     "date": "02/12/2026",
     "title": "Magazzino: prelievo e conteggi corretti",
@@ -8,11 +26,7 @@
       "<b>Preleva dal magazzino:</b> selezionando gli articoli del magazzino il tasto diventa «Preleva dal magazzino». La merce passa a «Prelevato» (pronto per la consegna) ed esce subito dalla giacenza, così il conteggio fisico torna con quello del gestionale. Bolla e consegna non la scalano una seconda volta.",
       "<b>Annullo:</b> con «Annulla stato» si può rimettere un articolo «In magazzino»: la parte non consegnata rientra in giacenza.",
       "<b>Correzione:</b> salvare un preventivo da una pagina dell'editor aperta da tempo (anche con Anteprima o PDF) poteva riportare indietro lo stato di consegna e far risultare un articolo già consegnato di nuovo prenotato. Ora l'editor non modifica più consegne e magazzino, e le righe spostate tengono i loro dati.",
-      "<b>Tolleranza del 15%:</b> dal pannello Magazzino dell'editor si può prenotare fino al 15% oltre la giacenza reale, perché non tutti i preventivi vengono firmati. Il pannello mostra quanti pezzi sono ancora prenotabili. CEO e amministratori possono cambiare la percentuale dal tasto <b>TOLL.</b> fra i tasti a destra della pagina Magazzino (da telefono nel menu ⋮).",
-      "<b>Prenotato oltre la giacenza:</b> quando un articolo è prenotato oltre il 100% della giacenza, la sua riga diventa <b>rossa con un triangolo</b> nella pagina Magazzino, nel pannello e nelle righe del preventivo. Passando il mouse (o toccando, da telefono) compare l'avviso: verificare i preventivi vecchi, fare un nuovo ordine oppure annullarne qualcuno.",
-      "<b>Scheda Prenotazioni:</b> nella pagina Magazzino la nuova scheda elenca tutti i preventivi che hanno materiale prenotato, <b>i più vecchi in cima</b>, con la data e da quanti giorni (giallo oltre 30, rosso oltre 60). Serve a capire quali preventivi fermi annullare per liberare materiale.",
-      "<b>Preventivo annullato e riaperto:</b> gli articoli del magazzino tornano prenotati; se si supera la giacenza compare l'avviso. Lo stesso vale per un preventivo clonato.",
-      "<b>Avvisi:</b> salvando un preventivo che prenota oltre la giacenza compare un avviso (più forte oltre la tolleranza); una riga già prelevata non si può eliminare né scendere sotto la quantità prelevata.",
+      "<b>Avvisi:</b> salvando un preventivo che prenota più pezzi di quelli disponibili compare un avviso; una riga già prelevata non si può eliminare né scendere sotto la quantità prelevata.",
       "<b>Guida illustrata:</b> <a href='/static/guide/guida_prelievo_magazzino.pdf' target='_blank'>scarica la guida al prelievo dal magazzino (PDF)</a>, con i passaggi da PC e da telefono."
     ],
     "guida": {
