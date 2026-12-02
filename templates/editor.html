@@ -108,7 +108,11 @@
                             <div class="article-cell-wrapper">
                                 <div class="drag-handle" title="Trascina per riordinare"><i class="fas fa-grip-vertical"></i></div>
                                 <input class="cell-input main-article-input" name="r[{{i}}][articolo]" value="{{ r.articolo }}" placeholder="Nome articolo o descrizione" />
-                                {% if r.id_articolo_magazzino %}
+                                {% if r.id_articolo_magazzino and not r.magazzino_scaricato and (r.id_articolo_magazzino | string) in articoli_oltre %}
+                                <span class="mag-badge mag-badge-oltre" tabindex="0" title="In prenotazione ci sono più pezzi di quelli in giacenza: verifica i preventivi vecchi (Magazzino → Prenotazioni), fai un nuovo ordine oppure annullane qualcuno.">
+                                    <i class="fas fa-exclamation-triangle"></i> Oltre giacenza
+                                </span>
+                                {% elif r.id_articolo_magazzino %}
                                 <span class="mag-badge" title="{{ 'Prelevato: già uscito dalla giacenza del magazzino' if r.magazzino_scaricato else 'In magazzino: prenotato fino al prelievo' }}">
                                     <i class="fas fa-warehouse"></i> {{ 'Prelevato' if r.magazzino_scaricato else 'Prenotato' }}
                                 </span>

@@ -3798,7 +3798,11 @@ def editor_preventivo(quote_id):
     p = load_quote(quote_id)
     if p is None: flash(f"Preventivo '{quote_id}' non trovato."); return redirect(url_for("dashboard"))
     margini_config = load_margini_config()
-    return render_template("editor.html", title=f"Modifica {p.get('numero', 'Preventivo')}", app_name=APP_NAME, data_dir=str(DATA_DIR.resolve()), p=p, geo_data=GEO_DATA, margini_config=margini_config)
+    # Articoli di magazzino prenotati oltre la giacenza: le loro righe si segnano in rosso
+    articoli_oltre = {str(a["id"]) for a in _articoli_magazzino_con_disponibilita() if a["sovraprenotato"]} \
+        if _indici_righe_magazzino(p) else set()
+    return render_template("editor.html", title=f"Modifica {p.get('numero', 'Preventivo')}", app_name=APP_NAME, data_dir=str(DATA_DIR.resolve()), p=p, geo_data=GEO_DATA, margini_config=margini_config,
+                           articoli_oltre=articoli_oltre)
 @app.route("/salva-righe/<quote_id>", methods=["POST"])
 @login_required
 def salva_righe(quote_id):
@@ -4091,15 +4095,19 @@ def clona_preventivo(quote_id):
         for r in p_clonato["righe"]:
             r.pop("stato_consegna", None); r.pop("bolla_id", None); r.pop("data_consegna", None)
             r.pop("magazzino_scaricato", None)
-            for k in ("qt_consegnata", "qt_bolla", "consegne"):
+            for k in ("qt_consegnata", "qt_bolla", "consegne", "rid", "prenotato_il"):
                 r.pop(k, None)
+            if _id_articolo_riga(r):
+                r["prenotato_il"] = datetime.date.today().isoformat()   # nuova prenotazione
             
     if "sezioni_edili" in p_clonato:
         for sez in p_clonato["sezioni_edili"]:
             for r in sez.get("righe", []):
                 r.pop("stato_consegna", None); r.pop("bolla_id", None); r.pop("data_consegna", None)
 
-    # 6. Salva
+    # 6. Salva (avvisando se il clone prenota piu' articoli di magazzino di quelli disponibili)
+    for avviso in avvisi_disponibilita({}, _impegno_magazzino_righe(p_clonato.get("righe", []))):
+        flash(avviso, "warning")
     save_quote(nuovo_id, p_clonato)
 
     # 7. Restituisci JSON strutturato correttamente
@@ -4667,6 +4675,10 @@ def sblocca_preventivo(quote_id):
 
     if user and check_password_hash(user["password_hash"], password):
         # Password corretta: sblocca, imposta a Bozza E ANNULLA IL PDF ATTIVO
+        if p.get("stato") == "Annullato":
+            # Preventivo riesumato: i suoi articoli di magazzino tornano prenotati
+            for avviso in avvisi_disponibilita({}, _impegno_magazzino_righe(p.get("righe", []))):
+                flash(avviso, "warning")
         p["stato"] = "Bozza"
         p["is_locked"] = False
         p.pop("pdf_attivo", None) # <-- MODIFICA CHIAVE: Rimuove il riferimento al PDF attivo
@@ -4817,17 +4829,33 @@ def _ordini_con_magazzino(p):
     return ordini
 
 
+# Tolleranza: si puo' prenotare fino al 15% oltre la giacenza reale, perche' non tutti i
+# preventivi vengono firmati. Oltre il 100% l'articolo si segnala in rosso.
+TOLLERANZA_PRENOTAZIONE = 0.15
+app.jinja_env.globals["TOLLERANZA_PRENOTAZIONE"] = TOLLERANZA_PRENOTAZIONE
+
+
+def _giorni_da(data_iso):
+    try:
+        return (datetime.date.today() - datetime.date.fromisoformat(str(data_iso)[:10])).days
+    except (TypeError, ValueError):
+        return None
+
+
 def calcola_prenotazioni_magazzino():
     """articolo_id -> {"qt": totale prenotato, "preventivi": [...]}.
-    Prenotano le righe non ancora scaricate dei preventivi commerciali non annullati."""
+    Prenotano le righe non ancora scaricate dei preventivi commerciali non annullati.
+    Ogni prenotazione porta la data (quando la riga e' entrata nel preventivo, o la data del
+    preventivo per le righe piu' vecchie) e da quanti giorni e' ferma."""
     prenotazioni = {}
     db = _DBSession()
     try:
         rows = db.query(_Preventivo.numero, _Preventivo.cliente, _Preventivo.stato,
-                        _Preventivo.tipo_preventivo, _Preventivo.righe).all()
+                        _Preventivo.tipo_preventivo, _Preventivo.righe, _Preventivo.data,
+                        _Preventivo.venditore).all()
     finally:
         db.close()
-    for numero, cliente, stato, tipo, righe in rows:
+    for numero, cliente, stato, tipo, righe, data_prev, venditore in rows:
         if stato == "Annullato" or tipo == "edile":
             continue
         for r in righe or []:
@@ -4840,7 +4868,12 @@ def calcola_prenotazioni_magazzino():
                 continue
             voce = prenotazioni.setdefault(aid, {"qt": 0.0, "preventivi": []})
             voce["qt"] += qt
-            voce["preventivi"].append({"numero": numero, "cliente": cliente or "", "stato": stato or "", "qt": qt})
+            dal = str(r.get("prenotato_il") or data_prev or "")[:10]
+            voce["preventivi"].append({"numero": numero, "cliente": cliente or "", "stato": stato or "", "qt": qt,
+                                       "venditore": venditore or "", "dal": dal, "giorni": _giorni_da(dal)})
+    for voce in prenotazioni.values():
+        # Le piu' vecchie in cima: sono le prime da controllare
+        voce["preventivi"].sort(key=lambda x: -(x["giorni"] if x["giorni"] is not None else -1))
     return prenotazioni
 
 
@@ -4858,6 +4891,9 @@ def _articoli_magazzino_con_disponibilita():
         a["prenotato"] = pren["qt"]
         a["prenotazioni"] = pren["preventivi"]
         a["disponibile"] = a["giacenza"] - pren["qt"]
+        # Quanto si puo' ancora prenotare con la tolleranza (puo' superare i disponibili)
+        a["prenotabile"] = round(max(a["giacenza"], 0.0) * (1 + TOLLERANZA_PRENOTAZIONE) - pren["qt"], 3)
+        a["sovraprenotato"] = pren["qt"] > a["giacenza"] + 1e-9
         a["valore"] = a["giacenza"] * a["costo"]
     return lista
 
@@ -4944,7 +4980,7 @@ def allinea_magazzino(p, nota_uscita="Prelievo per la consegna", nota_rientro="R
 # Campi di riga gestiti solo dal server (consegne e magazzino): l'editor non li cambia mai.
 # 'rid' e' il codice fisso della riga: il form lo rimanda e il server ritrova la riga giusta anche
 # se nel frattempo le righe sono state spostate.
-CAMPI_RIGA_GESTITI = ("rid", "stato_consegna", "bolla_id", "qt_bolla", "qt_consegnata", "consegne",
+CAMPI_RIGA_GESTITI = ("rid", "prenotato_il", "stato_consegna", "bolla_id", "qt_bolla", "qt_consegnata", "consegne",
                       "data_consegna", "data_arrivo_in_house", "magazzino_scaricato", "id_articolo_magazzino")
 
 
@@ -4987,6 +5023,8 @@ def unisci_righe_editor(esistenti, dal_form):
             campi.pop(campo, None)
         if k is None:
             riga = {}
+            if campi.get("id_articolo_magazzino"):
+                riga["prenotato_il"] = datetime.date.today().isoformat()
         else:
             riga = esistenti[k]
             usate.add(k)
@@ -5042,11 +5080,19 @@ def avvisi_disponibilita(prima, dopo):
             art = db.get(_ArticoloMagazzino, aid)
             if not art:
                 continue
-            disponibile = (art.giacenza or 0.0) - (prenotazioni.get(aid, {}).get("qt", 0.0)
-                                                   - prima.get(aid, 0.0) + dopo[aid])
-            if disponibile < -1e-9:
-                avvisi.append(f"Magazzino: «{art.descrizione}» è prenotato oltre la disponibilità, mancano "
-                              f"{_fmt_qt(-disponibile)} {art.unita or ''}. Fai un carico merce o riduci la quantità.")
+            giacenza = art.giacenza or 0.0
+            totale = prenotazioni.get(aid, {}).get("qt", 0.0) - prima.get(aid, 0.0) + dopo[aid]
+            limite = max(giacenza, 0.0) * (1 + TOLLERANZA_PRENOTAZIONE)
+            um = art.unita or ''
+            if totale > limite + 1e-9:
+                avvisi.append(f"Magazzino: «{art.descrizione}» è prenotato oltre la tolleranza del "
+                              f"{int(TOLLERANZA_PRENOTAZIONE * 100)}%: prenotati {_fmt_qt(totale)} {um} su una giacenza di "
+                              f"{_fmt_qt(giacenza)}. Controlla i preventivi vecchi nella pagina Magazzino, fai un ordine "
+                              f"o riduci la quantità.")
+            elif totale > giacenza + 1e-9:
+                avvisi.append(f"Magazzino: «{art.descrizione}» è prenotato oltre la giacenza ({_fmt_qt(totale)} {um} "
+                              f"su {_fmt_qt(giacenza)}), ancora entro la tolleranza del "
+                              f"{int(TOLLERANZA_PRENOTAZIONE * 100)}%.")
     finally:
         db.close()
     return avvisi
@@ -5111,9 +5157,15 @@ def acquisti_magazzino(start_date, end_date):
 @login_required
 def dashboard_magazzino():
     articoli = _articoli_magazzino_con_disponibilita()
+    # Scheda "Prenotazioni": tutte le prenotazioni, le piu' vecchie in cima (aiuta a sfoltire)
+    prenotazioni = [dict(pr, articolo=a["descrizione"], codice=a.get("codice") or "", unita=a["unita"],
+                         sovraprenotato=a["sovraprenotato"])
+                    for a in articoli for pr in a["prenotazioni"]]
+    prenotazioni.sort(key=lambda x: -(x["giorni"] if x["giorni"] is not None else -1))
     return render_template("dashboard_magazzino.html",
         title="Magazzino",
         articoli=articoli,
+        prenotazioni=prenotazioni,
         unita=UNITA_MAGAZZINO,
         puo_modificare=True)
 
